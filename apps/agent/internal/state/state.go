@@ -22,18 +22,26 @@ const (
 )
 
 // FileState represents the state of a single file.
+// file_name, file_size and processed_at were added in Task 04 for the UI
+// (Dashboard/Actividad). They are optional: a state.json written before this
+// task still loads, leaving the missing fields at their zero value.
 type FileState struct {
-	Hash       string     `json:"hash"`
-	LastUpdate time.Time  `json:"last_update"`
-	Status     FileStatus `json:"status"`
-	RetryCount int        `json:"retry_count"`
-	Error      string     `json:"error,omitempty"`
+	Hash        string     `json:"hash"`
+	FileName    string     `json:"file_name,omitempty"`
+	FileSize    int64      `json:"file_size,omitempty"`
+	LastUpdate  time.Time  `json:"last_update"`
+	ProcessedAt time.Time  `json:"processed_at,omitempty"`
+	Status      FileStatus `json:"status"`
+	RetryCount  int        `json:"retry_count"`
+	Error       string     `json:"error,omitempty"`
 }
 
 // State represents the overall state of the agent.
 type State struct {
 	Files map[string]FileState `json:"files"`
-	mu    sync.Mutex
+	// LastSync records when the last scan/processing cycle finished.
+	LastSync time.Time `json:"last_sync,omitempty"`
+	mu       sync.Mutex
 }
 
 // NewState creates a new State object.
@@ -134,6 +142,31 @@ func (s *State) UpdateFileStatus(filepath string, status FileStatus, err error) 
 		}
 		s.Files[filepath] = fileState
 	}
+}
+
+// SetProcessedAt records when a file reached a terminal state (Completed/Failed).
+func (s *State) SetProcessedAt(filepath string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if fileState, ok := s.Files[filepath]; ok {
+		fileState.ProcessedAt = time.Now().UTC()
+		s.Files[filepath] = fileState
+	}
+}
+
+// SetLastSync records when the last scan/processing cycle finished.
+func (s *State) SetLastSync() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.LastSync = time.Now().UTC()
+}
+
+// GetLastSync returns when the last scan/processing cycle finished.
+func (s *State) GetLastSync() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.LastSync
 }
 
 // RequeueProcessingFiles changes the status of any 'Processing' files back to 'Pending'.

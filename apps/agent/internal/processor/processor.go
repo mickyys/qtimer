@@ -29,6 +29,15 @@ func UpdateFileStates(directory string, appState *state.State) error {
 			continue
 		}
 
+		// Capture the (base) name and size so the UI can display them without
+		// inventing data. Size is used only for the first detection and when a
+		// file changes; stale zero values are left untouched below.
+		info, err := file.Info()
+		if err != nil {
+			logger.Error.Printf("Failed to read info for %s: %v", filePath, err)
+			continue
+		}
+
 		existingState, ok := appState.GetFileState(filePath)
 
 		// If the file is new or the hash has changed, mark it as Pending.
@@ -42,6 +51,8 @@ func UpdateFileStates(directory string, appState *state.State) error {
 
 			newState := state.FileState{
 				Hash:       hash,
+				FileName:   file.Name(),
+				FileSize:   info.Size(),
 				LastUpdate: time.Now().UTC(),
 				Status:     state.StatusPending,
 				RetryCount: 0,

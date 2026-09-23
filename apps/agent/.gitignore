@@ -1,0 +1,18 @@
+# Go build artifacts
+/agent
+/agent.exe
+/desktop
+/desktop.exe
+
+# Wails / desktop build output
+/cmd/desktop/build/bin/
+
+# Frontend dependencies y dist
+/cmd/desktop/frontend/node_modules/
+/cmd/desktop/frontend/dist/
+/cmd/desktop/frontend/wailsjs/
+
+# Runtime data
+/logs/
+/state.json
+/config/config.json

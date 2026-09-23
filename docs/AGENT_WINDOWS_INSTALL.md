@@ -86,6 +86,8 @@ Crea el archivo `C:\agent\config\config.json` con el siguiente contenido y ajust
 
 El agente se instala como un **servicio de Windows** para que arranque automáticamente con el equipo y corra en segundo plano.
 
+> **Lo importante:** una vez instalado de esta forma, el agente **queda corriendo de forma permanente** y **vuelve a arrancar solo cuando reinicies o apagues y enciendas el equipo**. No tienes que abrir nada, ejecutar ningún comando ni iniciar sesión para que siga funcionando.
+
 > Ejecuta PowerShell **como administrador**. Haz clic derecho en "Windows PowerShell" y elige **"Ejecutar como administrador"**, o pulsa `Win + X` y selecciona **"Terminal (Administrador)"**.
 
 ### 5.1 Instalar el servicio

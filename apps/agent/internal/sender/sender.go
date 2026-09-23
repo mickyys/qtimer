@@ -12,8 +12,10 @@ import (
 	"time"
 )
 
-// SendFile sends a file to the specified endpoint with its hash.
-func SendFile(ctx context.Context, filePath, endpoint, fileHash string, timeout time.Duration) error {
+// SendFile sends a file to the specified endpoint with its hash. When
+// installationID is non-empty it is attached as the X-Installation-Id header
+// (identificador de instalación de la Fase 1, no es autenticación).
+func SendFile(ctx context.Context, filePath, endpoint, fileHash string, timeout time.Duration, installationID string) error {
 	file, err := os.Open(filePath)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
@@ -44,6 +46,9 @@ func SendFile(ctx context.Context, filePath, endpoint, fileHash string, timeout 
 		return fmt.Errorf("failed to create request: %w", err)
 	}
 	req.Header.Set("Content-Type", writer.FormDataContentType())
+	if installationID != "" {
+		req.Header.Set("X-Installation-Id", installationID)
+	}
 
 	client := &http.Client{Timeout: timeout}
 	resp, err := client.Do(req)

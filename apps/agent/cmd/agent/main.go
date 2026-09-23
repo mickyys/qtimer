@@ -1,7 +1,9 @@
 package main
 
 import (
+	"agent/internal/apppaths"
 	"agent/internal/config"
+	"agent/internal/ipc"
 	"agent/internal/logger"
 	"agent/internal/processor"
 	"agent/internal/sender"
@@ -12,6 +14,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"time"
 
@@ -25,9 +28,12 @@ type program struct {
 	configPath      string
 	logPath         string
 	statePath       string
+	installIDPath   string
+	installationID  string
 	processingFiles map[string]bool
 	processingMutex sync.Mutex
 	wg              sync.WaitGroup
+	ipcServer       *ipc.Server
 }
 
 func (p *program) Start(s service.Service) error {
@@ -72,12 +78,26 @@ func (p *program) run() {
 		}
 	}
 
+	p.startIPCServer()
+
+	id, err := apppaths.LoadOrCreateInstallID(p.installIDPath)
+	if err != nil {
+		logger.Error.Printf("Failed to load installation id: %v", err)
+	} else {
+		p.installationID = id
+	}
+
 	ticker := time.NewTicker(time.Duration(p.cfg.CheckIntervalSeconds) * time.Second)
 	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ticker.C:
+			// La configuración puede haber cambiado desde la UI (Task 05):
+			// se re-lee en cada ciclo para que los cambios apliquen sin
+			// reiniciar el servicio. Solo el intervalo de revisión y el
+			// timeout efectivo se actualizan con el siguiente arranque.
+			p.reloadConfig()
 			p.scanAndProcessFiles()
 		case <-p.exit:
 			ticker.Stop()
@@ -88,8 +108,26 @@ func (p *program) run() {
 	}
 }
 
+// reloadConfig re-lee el archivo de configuración compartido. Si falla o no
+// cambió, conserva la configuración anterior para no interrumpir el ciclo.
+func (p *program) reloadConfig() {
+	cfg, err := config.LoadConfig(p.configPath)
+	if err != nil {
+		logger.Error.Printf("Failed to reload config, keeping previous: %v", err)
+		return
+	}
+	if reflect.DeepEqual(p.cfg, cfg) {
+		return
+	}
+	p.cfg = cfg
+	logger.Info.Println("Configuration reloaded from disk (saved by the Desktop app)")
+}
+
 func (p *program) Stop(s service.Service) error {
 	logger.Info.Println("Agent service stopping...")
+	if p.ipcServer != nil {
+		p.ipcServer.Stop()
+	}
 	if p.appState != nil {
 		if err := p.appState.SaveState(p.statePath); err != nil {
 			logger.Error.Printf("Failed to save state on shutdown: %v", err)
@@ -100,6 +138,73 @@ func (p *program) Stop(s service.Service) error {
 	return nil
 }
 
+// startIPCServer exposes the local Named Pipe used by the Desktop application.
+// It is read-only by design: the Desktop never mutates the agent through the
+// pipe; service control (start/stop/restart/status) goes through the Windows
+// SCM, and config updates are applied by the service itself (Task 05).
+func (p *program) startIPCServer() {
+	p.ipcServer = ipc.NewServer(ipc.Handler{
+		Config: func() (any, error) {
+			if p.cfg == nil {
+				return nil, fmt.Errorf("config not loaded")
+			}
+			return p.cfg, nil
+		},
+		Status: func() (any, error) {
+			return p.ipcStatus(), nil
+		},
+		Files: func() (any, error) {
+			if p.appState == nil {
+				return nil, fmt.Errorf("state not loaded")
+			}
+			return p.appState.GetFileStatesCopy(), nil
+		},
+		Logs: func(lines int) (any, error) {
+			return utils.TailLog(p.logPath, lines)
+		},
+	})
+	if err := p.ipcServer.Start(); err != nil {
+		logger.Error.Printf("Failed to start IPC server: %v", err)
+		return
+	}
+	logger.Info.Println("IPC server (Named Pipe) started")
+}
+
+// ipcStatus builds a compact snapshot of the service state for the Desktop.
+type ipcStatus struct {
+	Running         bool     `json:"running"`
+	Pending         int      `json:"pending"`
+	Processing      int      `json:"processing"`
+	Failed          int      `json:"failed"`
+	Completed       int      `json:"completed"`
+	ProcessingFiles []string `json:"processing_files"`
+	LastSync        string   `json:"last_sync"`
+}
+
+func (p *program) ipcStatus() ipcStatus {
+	st := ipcStatus{
+		Running: true,
+		Pending: 0,
+	}
+	if p.appState != nil {
+		st.Pending = len(p.appState.GetFilesByStatus(state.StatusPending))
+		st.Processing = len(p.appState.GetFilesByStatus(state.StatusProcessing))
+		st.Failed = len(p.appState.GetFilesByStatus(state.StatusFailed))
+		st.Completed = len(p.appState.GetFilesByStatus(state.StatusCompleted))
+		last := p.appState.GetLastSync()
+		if !last.IsZero() {
+			st.LastSync = last.Format(time.RFC3339)
+		}
+	}
+	p.processingMutex.Lock()
+	st.ProcessingFiles = make([]string, 0, len(p.processingFiles))
+	for f := range p.processingFiles {
+		st.ProcessingFiles = append(st.ProcessingFiles, f)
+	}
+	p.processingMutex.Unlock()
+	return st
+}
+
 func main() {
 	ex, err := os.Executable()
 	if err != nil {
@@ -107,10 +212,18 @@ func main() {
 	}
 	exPath := filepath.Dir(ex)
 
+	// El Service y el Desktop comparten una única configuración en una
+	// ubicación estándar (Task 05). Si el usuario ya tenía el layout legacy
+	// junto al ejecutable, se migra automáticamente sin perder datos.
+	if err := apppaths.MigrateLegacy(exPath); err != nil {
+		log.Printf("Warning: failed to migrate legacy files: %v", err)
+	}
+
 	prg := &program{
-		configPath: filepath.Join(exPath, "config", "config.json"),
-		logPath:    filepath.Join(exPath, "logs", "app.log"),
-		statePath:  filepath.Join(exPath, "state.json"),
+		configPath:    apppaths.ConfigPath(exPath),
+		logPath:       apppaths.LogPath(exPath),
+		statePath:     apppaths.StatePath(exPath),
+		installIDPath: apppaths.InstallIDFilePath(exPath),
 	}
 
 	svcConfig := &service.Config{
@@ -175,6 +288,9 @@ func (p *program) scanAndProcessFiles() {
 	p.wg.Wait()
 	logger.Info.Println("Processing cycle finished.")
 
+	// Record when this scan/processing cycle finished so the UI can show it.
+	p.appState.SetLastSync()
+
 	// Save the state after a full processing cycle
 	if err := p.appState.SaveState(p.statePath); err != nil {
 		logger.Error.Printf("Failed to save state after processing cycle: %v", err)
@@ -209,6 +325,7 @@ func (p *program) processFileWrapper(filePath string) {
 	if err != nil {
 		logger.Error.Printf("All retries failed for %s. Moving to error directory.", filePath)
 		p.appState.UpdateFileStatus(filePath, state.StatusFailed, err)
+		p.appState.SetProcessedAt(filePath)
 		errDir := p.cfg.ErrorDirectory
 		if moveErr := utils.MoveFile(filePath, errDir, true); moveErr != nil {
 			logger.Error.Printf("Failed to move file %s to error directory: %v", filePath, moveErr)
@@ -218,6 +335,7 @@ func (p *program) processFileWrapper(filePath string) {
 
 	logger.Info.Printf("Successfully processed %s. Moving to completed directory.", filePath)
 	p.appState.UpdateFileStatus(filePath, state.StatusCompleted, nil)
+	p.appState.SetProcessedAt(filePath)
 	completedDir := p.cfg.CompletedDirectory
 	if moveErr := utils.MoveFile(filePath, completedDir, true); moveErr != nil {
 		logger.Error.Printf("Failed to move file %s to completed directory: %v", filePath, moveErr)
@@ -240,7 +358,7 @@ func (p *program) processFile(filePath string) error {
 	defer cancel()
 
 	// Upload the file and its hash
-	err := sender.SendFile(ctx, filePath, p.cfg.UploadEndpoint, hash, time.Duration(p.cfg.HTTPTimeoutSeconds)*time.Second)
+	err := sender.SendFile(ctx, filePath, p.cfg.UploadEndpoint, hash, time.Duration(p.cfg.HTTPTimeoutSeconds)*time.Second, p.installationID)
 	if err != nil {
 		return fmt.Errorf("upload failed: %w", err)
 	}
