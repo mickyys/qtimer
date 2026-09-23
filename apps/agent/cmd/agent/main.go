@@ -49,6 +49,14 @@ func (p *program) run() {
 		logger.Error.Fatalf("Failed to load configuration: %v", err)
 	}
 
+	// Create the watched and output directories automatically at startup
+	dirs := []string{p.cfg.DirectoryToWatch, p.cfg.CompletedDirectory, p.cfg.ErrorDirectory}
+	for _, dir := range dirs {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			logger.Error.Fatalf("Failed to create directory %s: %v", dir, err)
+		}
+	}
+
 	// Load state
 	p.appState, err = state.LoadState(p.statePath)
 	if err != nil {
