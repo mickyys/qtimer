@@ -6,15 +6,46 @@
 package svcctl
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
 
 // ServiceName is the Windows Service name registered by cmd/agent.
 const ServiceName = "GoAgent"
+
+// openQueryManager connects to the SCM with the minimal access required to
+// inspect services (SC_MANAGER_CONNECT). Contrary to mgr.Connect(), which
+// requests SC_MANAGER_ALL_ACCESS and therefore needs an elevated process, this
+// succeeds for a regular user so the Desktop can render the service state in a
+// normal (non-administrator) session.
+func openQueryManager() (*mgr.Mgr, error) {
+	h, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return nil, err
+	}
+	return &mgr.Mgr{Handle: h}, nil
+}
+
+// openQueryService opens name with only SERVICE_QUERY_STATUS. Standard users
+// hold that right on services by default, so the Desktop can read the status
+// without elevation; mutating operations (Start/Stop/Install) still go through
+// all-access handles.
+func openQueryService(m *mgr.Mgr, name string) (*mgr.Service, error) {
+	p, err := windows.UTF16PtrFromString(name)
+	if err != nil {
+		return nil, err
+	}
+	h, err := windows.OpenService(m.Handle, p, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return nil, err
+	}
+	return &mgr.Service{Name: name, Handle: h}, nil
+}
 
 // Status is a snapshot of the service control state.
 type Status struct {
@@ -24,15 +55,105 @@ type Status struct {
 	Err     string `json:"error,omitempty"`
 }
 
-// Query returns the current service status from the SCM.
-func Query() (Status, error) {
+// IsInstalled reports whether the GoAgent service is already registered in the
+// SCM. A missing service is the normal "first run" state for the Desktop.
+// Uses minimal SCM access so it works from a non-elevated process.
+func IsInstalled() (bool, error) {
+	m, err := openQueryManager()
+	if err != nil {
+		return false, fmt.Errorf("connect to SCM: %w", err)
+	}
+	defer m.Disconnect()
+
+	return serviceExists(m)
+}
+
+// Install registers the agent binary as the GoAgent Windows service with
+// automatic startup so it runs at boot. It is idempotent: if the service
+// already exists it does nothing and returns nil. Creating a service requires
+// an elevated (administrator) process.
+func Install(agentPath string) error {
 	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("connect to SCM: %w", err)
+	}
+	defer m.Disconnect()
+
+	if ok, err := serviceExists(m); err != nil {
+		return err
+	} else if ok {
+		return nil
+	}
+
+	cfg := mgr.Config{
+		DisplayName: "Go File Agent",
+		Description: "Monitors a directory and sends modified files.",
+		StartType:   mgr.StartAutomatic,
+	}
+	// La ruta va entre comillas para tolerar espacios (p. ej. Program Files).
+	binary := "\"" + agentPath + "\""
+	s, err := m.CreateService(ServiceName, binary, cfg)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_SERVICE_EXISTS) || errors.Is(err, windows.ERROR_DUPLICATE_SERVICE_NAME) {
+			return nil
+		}
+		return fmt.Errorf("create service %s: %w", ServiceName, err)
+	}
+	s.Close()
+	return nil
+}
+
+// Uninstall removes the GoAgent service from the SCM, stopping it first if it
+// is running. It is a no-op when the service does not exist.
+func Uninstall() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("connect to SCM: %w", err)
+	}
+	defer m.Disconnect()
+
+	s, err := m.OpenService(ServiceName)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			return nil
+		}
+		return fmt.Errorf("open service %s: %w", ServiceName, err)
+	}
+	defer s.Close()
+
+	if qs, err := s.Query(); err == nil && (qs.State == svc.Running || qs.State == svc.StartPending) {
+		_, _ = s.Control(svc.Stop)
+	}
+	if err := s.Delete(); err != nil {
+		return fmt.Errorf("delete service %s: %w", ServiceName, err)
+	}
+	return nil
+}
+
+// serviceExists devuelve true si el servicio GoAgent está registrado en el SCM.
+func serviceExists(m *mgr.Mgr) (bool, error) {
+	s, err := openQueryService(m, ServiceName)
+	if err != nil {
+		if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+			return false, nil
+		}
+		return false, fmt.Errorf("open service %s: %w", ServiceName, err)
+	}
+	s.Close()
+	return true, nil
+}
+
+// Query returns the current service status from the SCM. Uses minimal SCM
+// access so it works from a non-elevated process: a regular user can read the
+// status but cannot start/stop/install the service.
+func Query() (Status, error) {
+	m, err := openQueryManager()
 	if err != nil {
 		return Status{}, fmt.Errorf("connect to SCM: %w", err)
 	}
 	defer m.Disconnect()
 
-	s, err := m.OpenService(ServiceName)
+	s, err := openQueryService(m, ServiceName)
 	if err != nil {
 		return Status{}, fmt.Errorf("open service %s: %w", ServiceName, err)
 	}

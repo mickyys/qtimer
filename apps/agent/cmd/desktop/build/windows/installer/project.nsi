@@ -96,8 +96,20 @@ Section
 
     !insertmacro wails.files
 
+    # Binario del Windows Service (GoAgent): se ubica junto al Desktop.
+    File "..\..\bin\agent.exe"
+
+    # Registro el servicio con arranque automático y lo dejo iniciado.
+    # agent.exe install/start requieren elevación: el instalador corre como admin.
+    nsExec::ExecToLog '"$INSTDIR\agent.exe" install'
+    nsExec::ExecToLog '"$INSTDIR\agent.exe" start'
+
     CreateShortcut "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
     CreateShortCut "$DESKTOP\${INFO_PRODUCTNAME}.lnk" "$INSTDIR\${PRODUCT_EXECUTABLE}"
+
+    # Autoinicio al iniciar sesión: arranca oculto (--hidden), minimizado
+    # en el System Tray.
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "QuintaTimer Uploader" '"$INSTDIR\${PRODUCT_EXECUTABLE}" --hidden'
 
     !insertmacro wails.associateFiles
     !insertmacro wails.associateCustomProtocols
@@ -108,12 +120,19 @@ SectionEnd
 Section "uninstall"
     !insertmacro wails.setShellContext
 
+    # Detiene y elimina el servicio antes de borrar los archivos.
+    IfFileExists "$INSTDIR\agent.exe" 0 skip_uninstall_svc
+        nsExec::ExecToLog '"$INSTDIR\agent.exe" uninstall'
+    skip_uninstall_svc:
+
     RMDir /r "$AppData\${PRODUCT_EXECUTABLE}" # Remove the WebView2 DataPath
 
     RMDir /r $INSTDIR
 
     Delete "$SMPROGRAMS\${INFO_PRODUCTNAME}.lnk"
     Delete "$DESKTOP\${INFO_PRODUCTNAME}.lnk"
+
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "QuintaTimer Uploader"
 
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols

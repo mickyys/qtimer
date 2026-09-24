@@ -1,14 +1,15 @@
 import {useEffect, useState} from 'react'
-import {Activity, Cloud, Settings, LayoutDashboard, RefreshCw, Pause, Play, FileText, FolderSync, Clock, Fingerprint, AlertTriangle, Save} from 'lucide-react'
+import {Activity, Cloud, Settings, LayoutDashboard, RefreshCw, Pause, Play, FileText, FolderSync, Clock, Fingerprint, AlertTriangle, Save, Rocket} from 'lucide-react'
 import {cn} from '@/lib/utils'
 import {Button} from '@/components/ui/button'
 import {Badge} from '@/components/ui/badge'
 import {Separator} from '@/components/ui/separator'
 import {Card, CardContent, CardDescription, CardHeader, CardTitle} from '@/components/ui/card'
+import {Switch} from '@/components/ui/switch'
 import {Onboarding} from '@/components/Onboarding'
 import {ConfigForm} from '@/components/ConfigForm'
 import {EventsOn} from '../wailsjs/runtime/runtime'
-import {Config as GetConfig, Files as GetFiles, Logs as GetLogs, RestartService, ServiceStatus, StartService, Status as GetStatus, StopService, ReadConfig, HasValidConfig, InstallationID, SaveConfig} from '../wailsjs/go/main/App'
+import {Config as GetConfig, Files as GetFiles, InstallService, Logs as GetLogs, RestartService, ServiceStatus, StartService, Status as GetStatus, StopService, ReadConfig, HasValidConfig, InstallationID, SaveConfig, GetAutostart, SetAutostart} from '../wailsjs/go/main/App'
 import {formatBytes, formatDateTime, formatRelativeTime, fileExtension} from '@/lib/format'
 import {FileStatus, STATUS_BADGE, STATUS_DOT, STATUS_LABEL, FileEntry} from '@/lib/status'
 import {DEFAULT_CONFIG, FormState, FieldErrors, toForm, fromForm, validateForm} from '@/lib/config'
@@ -21,6 +22,8 @@ interface SvcStatus {
     state: string
     pid: number
     error?: string
+    service_installed?: boolean
+    service_error?: string
 }
 
 interface NavItem {
@@ -45,9 +48,11 @@ interface Snapshot {
 
 async function refresh(): Promise<Snapshot> {
     const snap: Snapshot = {loading: false, files: []}
+    let agent: Awaited<ReturnType<typeof GetStatus>> | null = null
     try {
         const [s, c, f] = await Promise.allSettled([GetStatus(), ReadConfig(), GetFiles()])
         if (s.status === 'fulfilled') {
+            agent = s.value
             snap.status = {
                 pending: s.value.pending,
                 processing: s.value.processing,
@@ -78,6 +83,10 @@ async function refresh(): Promise<Snapshot> {
         snap.svc = await ServiceStatus()
     } catch {
         snap.svc = {running: false, state: 'unavailable', pid: 0, error: 'sin conexión con el servicio'}
+    }
+    if (agent) {
+        snap.svc.service_installed = agent.service_installed ?? false
+        snap.svc.service_error = agent.service_error || undefined
     }
     return snap
 }
@@ -261,9 +270,16 @@ function Dashboard({snap, svcBusy, svcMsg, onAction, paused, onPause}: {
                         </div>
                     </div>
                     <div className="flex gap-2">
-                        <Button size="sm" variant="outline" disabled={svcBusy} onClick={() => onAction(StopService, 'Detener servicio')}><Pause className="size-4"/> Detener</Button>
-                        <Button size="sm" variant="outline" disabled={svcBusy} onClick={() => onAction(StartService, 'Iniciar servicio')}><Play className="size-4"/> Iniciar</Button>
+                        {sv?.service_installed !== false && (
+                            <Button size="sm" variant="outline" disabled={svcBusy} onClick={() => onAction(StopService, 'Detener servicio')}><Pause className="size-4"/> Detener</Button>
+                        )}
+                        {sv?.service_installed !== false && (
+                            <Button size="sm" variant="outline" disabled={svcBusy} onClick={() => onAction(StartService, 'Iniciar servicio')}><Play className="size-4"/> Iniciar</Button>
+                        )}
                         <Button size="sm" disabled={svcBusy} onClick={() => onAction(RestartService, 'Reiniciar servicio')}><RefreshCw className="size-4"/> Reiniciar</Button>
+                        {sv?.service_installed === false && (
+                            <Button size="sm" disabled={svcBusy} onClick={() => onAction(InstallService, 'Instalar servicio')}><RefreshCw className="size-4"/> Instalar</Button>
+                        )}
                     </div>
                 </CardContent>
                 {svcMsg && <div className="border-t px-5 py-2 text-xs text-muted-foreground">{svcMsg}</div>}
@@ -349,6 +365,8 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
     const [installId, setInstallId] = useState<string | null>(null)
     const [msg, setMsg] = useState<{kind: 'ok' | 'err'; text: string} | null>(null)
     const [saving, setSaving] = useState(false)
+    const [startupAutostart, setStartupAutostart] = useState(DEFAULT_CONFIG.autostart)
+    const [autoMsg, setAutoMsg] = useState<{kind: 'ok' | 'err'; text: string} | null>(null)
 
     useEffect(() => {
         let alive = true
@@ -356,6 +374,7 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
             try {
                 const cfg = await ReadConfig()
                 if (alive) setState(toForm(cfg ?? DEFAULT_CONFIG))
+                if (alive) setStartupAutostart(cfg?.autostart ?? DEFAULT_CONFIG.autostart)
             } catch {
                 // Sin configuración leíble: el formulario queda en blanco.
             }
@@ -371,6 +390,18 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
         }
     }, [])
 
+    const toggleAutostart = async (v: boolean) => {
+        setStartupAutostart(v)
+        setAutoMsg({kind: 'ok', text: v ? 'Activando…' : 'Desactivando…'})
+        try {
+            await SetAutostart(v)
+            setAutoMsg({kind: 'ok', text: v ? 'Se iniciará con Windows al encender el equipo.' : 'Ya no se iniciará con Windows.'})
+        } catch (e) {
+            setStartupAutostart(!v)
+            setAutoMsg({kind: 'err', text: String(e)})
+        }
+    }
+
     const save = async () => {
         const fieldErrors = validateForm(state)
         setErrors(fieldErrors)
@@ -381,7 +412,9 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
         setSaving(true)
         setMsg(null)
         try {
-            await SaveConfig(fromForm(state))
+            const payload = fromForm(state)
+            payload.autostart = startupAutostart
+            await SaveConfig(payload)
             setMsg({kind: 'ok', text: 'Configuración guardada. El servicio la aplica en su próxima revisión.'})
             onSaved()
         } catch (e) {
@@ -413,6 +446,30 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
                         </Button>
                         {msg && <span className={cn('text-xs', msg.kind === 'ok' ? 'text-emerald-600' : 'text-red-600')}>{msg.text}</span>}
                     </div>
+                </CardContent>
+            </Card>
+
+            <Card>
+                <CardHeader>
+                    <CardTitle className="flex items-center gap-2"><Rocket className="size-4"/> Tipo de inicio</CardTitle>
+                    <CardDescription>Comportamiento de la aplicación al iniciar sesión en Windows.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                    <div className="flex items-center justify-between gap-4">
+                        <div>
+                            <p className="text-sm font-medium">Iniciar con Windows</p>
+                            <p className="text-xs text-muted-foreground">
+                                Al activarla, la aplicación arranca automáticamente oculta en el System Tray cuando inicias sesión.
+                            </p>
+                        </div>
+                        <Switch
+                            checked={startupAutostart}
+                            onCheckedChange={toggleAutostart}
+                            disabled={saving}
+                            aria-label="Iniciar con Windows"
+                        />
+                    </div>
+                    {autoMsg && <p className={cn('mt-2 text-xs', autoMsg.kind === 'ok' ? 'text-emerald-600' : 'text-red-600')}>{autoMsg.text}</p>}
                 </CardContent>
             </Card>
 

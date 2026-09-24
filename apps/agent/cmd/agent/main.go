@@ -238,7 +238,19 @@ func main() {
 	}
 
 	if len(os.Args) > 1 {
-		err = service.Control(s, os.Args[1])
+		var err error
+		switch os.Args[1] {
+		case "setup":
+			// Instala (no-op si ya existe) y arranca en un único proceso.
+			// Lo usa el Desktop elevado (prompt UAC) para el botón
+			// "Instalar", de modo que solo aparezca un aviso de permisos.
+			if ctrlErr := service.Control(s, "install"); ctrlErr != nil {
+				log.Printf("setup: install skipped: %v", ctrlErr)
+			}
+			err = service.Control(s, "start")
+		default:
+			err = service.Control(s, os.Args[1])
+		}
 		if err != nil {
 			log.Fatal(err)
 		}

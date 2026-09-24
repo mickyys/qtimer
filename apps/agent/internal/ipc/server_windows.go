@@ -42,11 +42,15 @@ func NewServer(h Handler) *Server {
 // Start creates the Named Pipe and begins accepting connections in a goroutine.
 func (s *Server) Start() error {
 	ln, err := winio.ListenPipe(PipeName, &winio.PipeConfig{
-		// The pipe is per-instance: SCM already guards service access;
-		// the default pipe ACL lets the Desktop run under the same user
-		// connect without extra configuration.
-		InputBufferSize:  64 * 1024,
-		OutputBufferSize: 64 * 1024,
+		// The pipe runs inside the LocalSystem service. The default ACL for a
+		// pipe created under SYSTEM only grants read access to regular users,
+		// so the (non-elevated) Desktop couldn't open it. An explicit SDDL
+		// grants Users read+write (GRGW), Administrators and SYSTEM full
+		// control, keeping the Desktop functional in a normal session while
+		// still excluding anonymous access.
+		SecurityDescriptor: `D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;BU)`,
+		InputBufferSize:    64 * 1024,
+		OutputBufferSize:   64 * 1024,
 	})
 	if err != nil {
 		return fmt.Errorf("ipc: listen pipe: %w", err)

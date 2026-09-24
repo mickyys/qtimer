@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -10,6 +11,9 @@ import (
 type App struct {
 	ctx      context.Context
 	quitting bool
+
+	mu            sync.Mutex
+	serviceNotice string
 }
 
 // trayApp es la referencia global usada por el System Tray para
@@ -26,6 +30,28 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	trayApp = a
+	// Registro de arranque con Windows (oculto en la bandeja) e instalación
+	// automática del Windows Service si hace falta. Corre en segundo plano
+	// para no retrasar el arranque de la ventana.
+	go func() {
+		a.syncAutostart()
+		a.ensureAgentService()
+	}()
+}
+
+// setServiceNotice guarda un detalle de la instalación del servicio (éxito o
+// error) para que el Dashboard lo muestre sin races entre goroutines.
+func (a *App) setServiceNotice(msg string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.serviceNotice = msg
+}
+
+// getServiceNotice devuelve el último detalle de instalación pendiente.
+func (a *App) getServiceNotice() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.serviceNotice
 }
 
 // emit envía un evento al frontend (usado por el System Tray).
@@ -58,13 +84,11 @@ func quit() {
 	trayApp.quit()
 }
 
-// beforeClose evita que cerrar la ventana detenga la aplicación:
-// la oculta y mantiene vivo el System Tray. Solo el ítem "Salir"
-// del menú (quit) permite el cierre real del proceso.
+// beforeClose controla el cierre de la aplicación. En Wails, devolver
+// `true` significa "evitar el cierre": petición de cierre ignorada (true).
+// La X está cubierta por HideWindowOnClose y solo la oculta a la bandeja,
+// así que aquí solo se evalúa el cierre real: si quitting es false se
+// cancela (protección), y si es true (Salir del System Tray) se permite.
 func (a *App) beforeClose(ctx context.Context) bool {
-	if a.quitting {
-		return true
-	}
-	runtime.WindowHide(a.ctx)
-	return false
+	return !a.quitting
 }

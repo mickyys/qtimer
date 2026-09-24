@@ -11,9 +11,12 @@ export type ConfigShape = {
     http_timeout_seconds: number
     max_retries: number
     retry_delay_seconds: number
+    autostart: boolean
 }
 
-export type FormKey = keyof ConfigShape & string
+// FormKey son solo los campos editables del formulario (todos string). La
+// preferencia booleana autostart se gestiona aparte con su propio switch.
+export type FormKey = Exclude<keyof ConfigShape & string, 'autostart'>
 
 export type FormState = { [K in FormKey]: string }
 
@@ -28,6 +31,7 @@ export const DEFAULT_CONFIG: ConfigShape = {
     http_timeout_seconds: 15,
     max_retries: 5,
     retry_delay_seconds: 30,
+    autostart: true,
 }
 
 export const EMPTY_STATE: FormState = {
@@ -69,6 +73,7 @@ export function fromForm(s: FormState): ConfigShape {
         http_timeout_seconds: parseNum(s.http_timeout_seconds, DEFAULT_CONFIG.http_timeout_seconds),
         max_retries: parseNum(s.max_retries, DEFAULT_CONFIG.max_retries),
         retry_delay_seconds: parseNum(s.retry_delay_seconds, DEFAULT_CONFIG.retry_delay_seconds),
+        autostart: DEFAULT_CONFIG.autostart,
     }
 }
 

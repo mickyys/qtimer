@@ -58,7 +58,8 @@ func (a *App) HasValidConfig() (bool, error) {
 // SaveConfig valida y persiste la configuración en el archivo compartido con
 // el Service. El Service la aplica en el siguiente ciclo de revisión sin
 // necesidad de reiniciar (solo el intervalo entre revisiones requiere un
-// reinicio del servicio).
+// reinicio del servicio). Los cambios en Autostart se reflejan de inmediato
+// en la clave "Run" de Windows.
 func (a *App) SaveConfig(cfg *config.Config) error {
 	if cfg == nil {
 		return fmt.Errorf("configuración vacía")
@@ -70,7 +71,56 @@ func (a *App) SaveConfig(cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
-	return cfg.Save(apppaths.ConfigPath(dir))
+	if err := cfg.Save(apppaths.ConfigPath(dir)); err != nil {
+		return err
+	}
+	applyAutostart(cfg.Autostart)
+	return nil
+}
+
+// GetAutostart indica si el Desktop está configurado para arrancar al
+// iniciar sesión (oculto en el System Tray). El valor por defecto es activado.
+func (a *App) GetAutostart() (bool, error) {
+	cfg, err := a.ReadConfig()
+	if err != nil {
+		return false, err
+	}
+	return cfg.Autostart, nil
+}
+
+// SetAutostart activa o desactiva el arranque con Windows aplicándolo en la
+// configuración persistida y en la clave "Run". No depende del resto del
+// formulario: funciona aunque la configuración todavía no haya sido guardada.
+func (a *App) SetAutostart(enabled bool) error {
+	dir, err := exeDir()
+	if err != nil {
+		return err
+	}
+	path := apppaths.ConfigPath(dir)
+	cfg, err := config.LoadConfig(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		cfg = config.DefaultConfig()
+	}
+	cfg.Autostart = enabled
+	if err := cfg.Save(path); err != nil {
+		return err
+	}
+	applyAutostart(enabled)
+	return nil
+}
+
+// syncAutostart alinea la clave "Run" con la configuración persistida en cada
+// arranque de la app. Si la configuración no existe se usa el valor por
+// defecto (activado), igual que ReadConfig.
+func (a *App) syncAutostart() {
+	cfg, err := a.ReadConfig()
+	if err != nil {
+		cfg = config.DefaultConfig()
+	}
+	applyAutostart(cfg.Autostart)
 }
 
 // InstallationID devuelve el identificador de instalación (UUID v4) que se

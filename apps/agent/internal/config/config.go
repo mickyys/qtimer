@@ -19,23 +19,41 @@ type Config struct {
 	HTTPTimeoutSeconds   int    `json:"http_timeout_seconds"`
 	MaxRetries           int    `json:"max_retries"`
 	RetryDelaySeconds    int    `json:"retry_delay_seconds"`
+	// Autostart indica si el Desktop debe arrancar al iniciar sesión,
+	// oculto en el System Tray. Lo gestiona la app Desktop (clave "Run").
+	Autostart bool `json:"autostart"`
 }
 
 // LoadConfig reads the configuration from the given path.
 func LoadConfig(path string) (*Config, error) {
-	configFile, err := os.Open(filepath.Clean(path))
+	raw, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
 		return nil, err
 	}
-	defer configFile.Close()
 
 	var cfg Config
-	decoder := json.NewDecoder(configFile)
-	if err := decoder.Decode(&cfg); err != nil {
+	if err := json.Unmarshal(raw, &cfg); err != nil {
 		return nil, err
 	}
 
+	// Configuraciones guardadas antes de existir el campo autostart no lo
+	// llevan: se interpretan como activado para no romper el comportamiento
+	// por defecto de instalaciones previas.
+	if !jsonHasKey(raw, "autostart") {
+		cfg.Autostart = true
+	}
+
 	return &cfg, nil
+}
+
+// jsonHasKey indica si el documento JSON top-level contiene la clave dada.
+func jsonHasKey(raw []byte, key string) bool {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return false
+	}
+	_, ok := obj[key]
+	return ok
 }
 
 // DefaultConfig devuelve una configuración nueva con los valores por defecto
@@ -48,6 +66,7 @@ func DefaultConfig() *Config {
 		HTTPTimeoutSeconds:   15,
 		MaxRetries:           5,
 		RetryDelaySeconds:    30,
+		Autostart:            true,
 	}
 }
 

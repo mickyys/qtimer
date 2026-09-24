@@ -20,6 +20,18 @@ func Query() (Status, error) {
 	return Status{}, errors.New("service control is only supported on Windows")
 }
 
+func IsInstalled() (bool, error) {
+	return false, errors.New("service control is only supported on Windows")
+}
+
+func Install(agentPath string) error {
+	return errors.New("service control is only supported on Windows")
+}
+
+func Uninstall() error {
+	return errors.New("service control is only supported on Windows")
+}
+
 func Start() error {
 	return errors.New("service control is only supported on Windows")
 }
