@@ -366,6 +366,7 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
     const [msg, setMsg] = useState<{kind: 'ok' | 'err'; text: string} | null>(null)
     const [saving, setSaving] = useState(false)
     const [startupAutostart, setStartupAutostart] = useState(DEFAULT_CONFIG.autostart)
+    const [incremental, setIncremental] = useState(DEFAULT_CONFIG.incremental_upload)
     const [autoMsg, setAutoMsg] = useState<{kind: 'ok' | 'err'; text: string} | null>(null)
 
     useEffect(() => {
@@ -375,6 +376,7 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
                 const cfg = await ReadConfig()
                 if (alive) setState(toForm(cfg ?? DEFAULT_CONFIG))
                 if (alive) setStartupAutostart(cfg?.autostart ?? DEFAULT_CONFIG.autostart)
+                if (alive) setIncremental(cfg?.incremental_upload ?? DEFAULT_CONFIG.incremental_upload)
             } catch {
                 // Sin configuración leíble: el formulario queda en blanco.
             }
@@ -414,6 +416,7 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
         try {
             const payload = fromForm(state)
             payload.autostart = startupAutostart
+            payload.incremental_upload = incremental
             await SaveConfig(payload)
             setMsg({kind: 'ok', text: 'Configuración guardada. El servicio la aplica en su próxima revisión.'})
             onSaved()
@@ -440,6 +443,20 @@ function Config({onSaved, svcBusy, svcMsg, onAction}: {
                 </CardHeader>
                 <CardContent className="flex flex-col gap-4">
                     <ConfigForm state={state} errors={errors} mode="full" disabled={saving} onChange={setState}/>
+                    <div className="flex items-center justify-between gap-4 rounded-md border p-3">
+                        <div>
+                            <p className="text-sm font-medium">Subir solo registros nuevos</p>
+                            <p className="text-xs text-muted-foreground">
+                                Envía únicamente los corredores nuevos o modificados (identificados por chip y dorsal) en lugar del archivo completo. Se aplica al guardar.
+                            </p>
+                        </div>
+                        <Switch
+                            checked={incremental}
+                            onCheckedChange={setIncremental}
+                            disabled={saving}
+                            aria-label="Subir solo registros nuevos"
+                        />
+                    </div>
                     <div className="flex items-center gap-2">
                         <Button disabled={saving} onClick={save}>
                             <Save/> {saving ? 'Guardando…' : 'Guardar cambios'}

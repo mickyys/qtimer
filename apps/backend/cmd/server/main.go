@@ -63,6 +63,7 @@ func main() {
 		{
 			events.POST("/create", eventHandler.CreateEvent)
 			events.POST("/upload", eventHandler.Upload)
+			events.POST("/upload-incremental", eventHandler.UploadIncremental)
 			events.POST("/:id/upload", eventHandler.UploadToEvent)
 			events.POST("/upload-image", eventHandler.UploadImageToCloudinary)
 			events.GET("", eventHandler.GetEvents)

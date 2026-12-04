@@ -3,8 +3,10 @@ package repositories
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"time"
 
@@ -23,9 +25,40 @@ type mongoEventRepository struct {
 }
 
 func NewMongoEventRepository(db *mongo.Client) ports.EventRepository {
-	return &mongoEventRepository{
+	r := &mongoEventRepository{
 		db:     db,
 		dbName: os.Getenv("MONGO_DATABASE"),
+	}
+	r.ensureIndexes()
+	return r
+}
+
+// ensureIndexes crea los índices de la carga incremental. El índice único evita
+// duplicar un CHIP+DORSAL dentro del mismo evento; es parcial para no afectar a
+// filas antiguas sin esos campos. Si ya hay duplicados antiguos la creación falla
+// y solo se registra un aviso: la carga incremental sigue funcionando.
+func (r *mongoEventRepository) ensureIndexes() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	_, err := r.getEventDataCollection().Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{
+			Keys: bson.D{{Key: "eventId", Value: 1}, {Key: "data.CHIP", Value: 1}, {Key: "data.DORSAL", Value: 1}},
+			Options: options.Index().
+				SetName("uniq_event_chip_dorsal").
+				SetUnique(true).
+				SetPartialFilterExpression(bson.M{
+					"data.CHIP":   bson.M{"$type": "string"},
+					"data.DORSAL": bson.M{"$type": "string"},
+				}),
+		},
+		{
+			Keys:    bson.D{{Key: "eventId", Value: 1}, {Key: "createdAt", Value: 1}, {Key: "seq", Value: 1}},
+			Options: options.Index().SetName("event_created_order"),
+		},
+	})
+	if err != nil {
+		log.Printf("Warning: could not create event_data indexes: %v", err)
 	}
 }
 
@@ -138,6 +171,7 @@ func (r *mongoEventRepository) SaveAllData(data []domain.EventData) (int, error)
 	docs := make([]interface{}, len(data))
 	for i, d := range data {
 		d.CreatedAt = time.Now()
+		d.UpdatedAt = d.CreatedAt
 		docs[i] = d
 	}
 
@@ -146,6 +180,116 @@ func (r *mongoEventRepository) SaveAllData(data []domain.EventData) (int, error)
 		return 0, err
 	}
 	return len(result.InsertedIDs), nil
+}
+
+// UpsertEventData inserta las filas nuevas y actualiza las existentes (misma
+// CHIP+DORSAL en el evento). createdAt y seq se conservan; updatedAt solo cambia
+// cuando el contenido de la fila es distinto.
+func (r *mongoEventRepository) UpsertEventData(eventID primitive.ObjectID, rows []domain.EventData) (*ports.UpsertResult, error) {
+	coll := r.getEventDataCollection()
+	ctx := context.Background()
+
+	var nextSeq int64
+	var last domain.EventData
+	err := coll.FindOne(ctx,
+		bson.M{"eventId": eventID, "seq": bson.M{"$exists": true}},
+		options.FindOne().SetSort(bson.D{{Key: "seq", Value: -1}}).SetProjection(bson.M{"seq": 1}),
+	).Decode(&last)
+	if err == nil {
+		nextSeq = last.Seq
+	} else if err != mongo.ErrNoDocuments {
+		return nil, err
+	}
+
+	res := &ports.UpsertResult{}
+	for _, row := range rows {
+		chip, _ := row.Data["CHIP"].(string)
+		dorsal, _ := row.Data["DORSAL"].(string)
+		filter := bson.M{"eventId": eventID, "data.CHIP": chip, "data.DORSAL": dorsal}
+
+		var existing domain.EventData
+		err := coll.FindOne(ctx, filter, options.FindOne().SetProjection(bson.M{"rowHash": 1})).Decode(&existing)
+		now := time.Now()
+
+		switch err {
+		case nil:
+			if existing.RowHash == row.RowHash {
+				res.Unchanged++
+				continue
+			}
+			if _, err := coll.UpdateOne(ctx, bson.M{"_id": existing.ID}, bson.M{"$set": bson.M{
+				"data":      row.Data,
+				"rowHash":   row.RowHash,
+				"updatedAt": now,
+			}}); err != nil {
+				return res, err
+			}
+			res.Updated++
+		case mongo.ErrNoDocuments:
+			nextSeq++
+			doc := domain.EventData{
+				EventID:   eventID,
+				Data:      row.Data,
+				RowHash:   row.RowHash,
+				CreatedAt: now,
+				UpdatedAt: now,
+				Seq:       nextSeq,
+			}
+			if _, err := coll.InsertOne(ctx, doc); err != nil {
+				if mongo.IsDuplicateKeyError(err) {
+					// Otro envío insertó la misma fila a la vez: ya existe.
+					res.Unchanged++
+					continue
+				}
+				return res, err
+			}
+			res.Inserted++
+		default:
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// RefreshEventStats recalcula modalidades, categorías y total de registros del evento.
+func (r *mongoEventRepository) RefreshEventStats(eventID primitive.ObjectID) error {
+	ctx := context.Background()
+	coll := r.getEventDataCollection()
+
+	distinctStrings := func(field string) ([]string, error) {
+		values, err := coll.Distinct(ctx, field, bson.M{"eventId": eventID})
+		if err != nil {
+			return nil, err
+		}
+		out := make([]string, 0, len(values))
+		for _, v := range values {
+			if s, ok := v.(string); ok && s != "" {
+				out = append(out, s)
+			}
+		}
+		sort.Strings(out)
+		return out, nil
+	}
+
+	modalities, err := distinctStrings("data.MODALIDAD")
+	if err != nil {
+		return err
+	}
+	categories, err := distinctStrings("data.CATEGORIA")
+	if err != nil {
+		return err
+	}
+	count, err := coll.CountDocuments(ctx, bson.M{"eventId": eventID})
+	if err != nil {
+		return err
+	}
+
+	_, err = r.getEventCollection().UpdateOne(ctx, bson.M{"_id": eventID}, bson.M{"$set": bson.M{
+		"uniqueModalities": modalities,
+		"uniqueCategories": categories,
+		"recordsCount":     int(count),
+	}})
+	return err
 }
 
 func (r *mongoEventRepository) Find(name *string, date *time.Time, page int, limit int) (*ports.FindEventsResult, error) {
@@ -192,7 +336,7 @@ func (r *mongoEventRepository) Find(name *string, date *time.Time, page int, lim
 	}, nil
 }
 
-func (r *mongoEventRepository) FindData(eventID primitive.ObjectID, name, chip, dorsal, category, distance, sex, position *string, page int, limit int) (*ports.FindParticipantsResult, error) {
+func (r *mongoEventRepository) FindData(eventID primitive.ObjectID, name, chip, dorsal, category, distance, sex, position *string, sortBy string, page int, limit int) (*ports.FindParticipantsResult, error) {
 	filter := bson.M{"eventId": eventID}
 	var orConditions []bson.M
 
@@ -294,6 +438,12 @@ func (r *mongoEventRepository) FindData(eventID primitive.ObjectID, name, chip, 
 		return nil, err
 	}
 
+	// Orden por defecto: modalidad y posición. Con sortBy=created, orden de llegada.
+	sortStage := bson.D{{Key: "data.MODALIDAD", Value: 1}, {Key: "posicionNumerica", Value: 1}, {Key: "_id", Value: 1}}
+	if sortBy == "created" {
+		sortStage = bson.D{{Key: "createdAt", Value: 1}, {Key: "seq", Value: 1}, {Key: "_id", Value: 1}}
+	}
+
 	// Usar agregación para ordenar correctamente la posición como número
 	pipeline := []bson.M{
 		{"$match": filter},
@@ -306,7 +456,7 @@ func (r *mongoEventRepository) FindData(eventID primitive.ObjectID, name, chip, 
 				},
 			},
 		},
-		{"$sort": bson.M{"data.MODALIDAD": 1, "posicionNumerica": 1, "_id": 1}},
+		{"$sort": sortStage},
 		{"$skip": int64((page - 1) * limit)},
 		{"$limit": int64(limit)},
 		{"$project": bson.M{"posicionNumerica": 0}}, // Remover campo temporal
@@ -325,6 +475,13 @@ func (r *mongoEventRepository) FindData(eventID primitive.ObjectID, name, chip, 
 
 	if participants == nil {
 		participants = []*domain.EventData{}
+	}
+
+	// Los registros antiguos no tienen updatedAt: se usa createdAt como respaldo.
+	for _, p := range participants {
+		if p.UpdatedAt.IsZero() {
+			p.UpdatedAt = p.CreatedAt
+		}
 	}
 
 	return &ports.FindParticipantsResult{

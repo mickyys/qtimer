@@ -138,3 +138,23 @@ func TestSaveAndLoadDocumentaciónCompat(t *testing.T) {
 		t.Fatal("el archivo quedó vacío")
 	}
 }
+
+func TestIncrementalEndpoint(t *testing.T) {
+	cases := map[string]string{
+		"https://api.quintatimer.cl/api/events/upload":  "https://api.quintatimer.cl/api/events/upload-incremental",
+		"https://api.quintatimer.cl/api/events/upload/": "https://api.quintatimer.cl/api/events/upload-incremental",
+		"http://localhost:8080/api/events":              "http://localhost:8080/api/events/upload-incremental",
+	}
+	for in, want := range cases {
+		c := &Config{UploadEndpoint: in}
+		if got := c.IncrementalEndpoint(); got != want {
+			t.Errorf("%s → %s, esperado %s", in, got, want)
+		}
+	}
+}
+
+func TestIncrementalUploadDefaultsToFalse(t *testing.T) {
+	if DefaultConfig().IncrementalUpload {
+		t.Error("la carga incremental debe estar desactivada por defecto")
+	}
+}

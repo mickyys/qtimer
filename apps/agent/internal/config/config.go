@@ -22,6 +22,19 @@ type Config struct {
 	// Autostart indica si el Desktop debe arrancar al iniciar sesión,
 	// oculto en el System Tray. Lo gestiona la app Desktop (clave "Run").
 	Autostart bool `json:"autostart"`
+	// IncrementalUpload activa la subida de solo registros nuevos o modificados
+	// (identificados por CHIP+DORSAL) en lugar del archivo completo.
+	IncrementalUpload bool `json:"incremental_upload"`
+}
+
+// IncrementalEndpoint deriva la URL de la carga incremental a partir de
+// UploadEndpoint (…/events/upload → …/events/upload-incremental).
+func (c *Config) IncrementalEndpoint() string {
+	base := strings.TrimRight(strings.TrimSpace(c.UploadEndpoint), "/")
+	if strings.HasSuffix(base, "/upload") {
+		return base + "-incremental"
+	}
+	return base + "/upload-incremental"
 }
 
 // LoadConfig reads the configuration from the given path.

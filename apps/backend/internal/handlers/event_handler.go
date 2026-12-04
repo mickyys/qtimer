@@ -83,6 +83,26 @@ func (h *EventHandler) Upload(c *gin.Context) {
 	c.JSON(http.StatusOK, result)
 }
 
+func (h *EventHandler) UploadIncremental(c *gin.Context) {
+	var req ports.IncrementalUploadRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request body"})
+		return
+	}
+
+	result, err := h.eventService.UploadIncremental(&req)
+	if err != nil {
+		if errors.Is(err, services.ErrInvalidFileExtension) || errors.Is(err, services.ErrInvalidIncremental) {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		} else {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		}
+		return
+	}
+
+	c.JSON(http.StatusOK, result)
+}
+
 func (h *EventHandler) GetEvents(c *gin.Context) {
 	// 1. Get query params
 	name := c.Query("name")
@@ -239,6 +259,7 @@ func (h *EventHandler) GetParticipants(c *gin.Context) {
 	distance := c.Query("distance")
 	sex := c.Query("sex")
 	position := c.Query("position")
+	sortBy := c.Query("sort")
 	pageStr := c.Query("page")
 	limitStr := c.Query("limit")
 
@@ -291,7 +312,7 @@ func (h *EventHandler) GetParticipants(c *gin.Context) {
 	}
 
 	// 2. Call service
-	result, err := h.eventService.GetParticipants(eventID, toPtr(name), toPtr(chip), toPtr(dorsal), toPtr(category), toPtr(distance), toPtr(sex), toPtr(position), page, limit)
+	result, err := h.eventService.GetParticipants(eventID, toPtr(name), toPtr(chip), toPtr(dorsal), toPtr(category), toPtr(distance), toPtr(sex), toPtr(position), sortBy, page, limit)
 	if err != nil {
 		if errors.Is(err, services.ErrInvalidObjectID) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})

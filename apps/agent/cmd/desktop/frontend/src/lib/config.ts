@@ -12,11 +12,12 @@ export type ConfigShape = {
     max_retries: number
     retry_delay_seconds: number
     autostart: boolean
+    incremental_upload: boolean
 }
 
 // FormKey son solo los campos editables del formulario (todos string). La
-// preferencia booleana autostart se gestiona aparte con su propio switch.
-export type FormKey = Exclude<keyof ConfigShape & string, 'autostart'>
+// preferencias booleanas (autostart, incremental_upload) se gestionan aparte con su propio switch.
+export type FormKey = Exclude<keyof ConfigShape & string, 'autostart' | 'incremental_upload'>
 
 export type FormState = { [K in FormKey]: string }
 
@@ -32,6 +33,7 @@ export const DEFAULT_CONFIG: ConfigShape = {
     max_retries: 5,
     retry_delay_seconds: 30,
     autostart: true,
+    incremental_upload: false,
 }
 
 export const EMPTY_STATE: FormState = {
@@ -74,6 +76,7 @@ export function fromForm(s: FormState): ConfigShape {
         max_retries: parseNum(s.max_retries, DEFAULT_CONFIG.max_retries),
         retry_delay_seconds: parseNum(s.retry_delay_seconds, DEFAULT_CONFIG.retry_delay_seconds),
         autostart: DEFAULT_CONFIG.autostart,
+        incremental_upload: DEFAULT_CONFIG.incremental_upload,
     }
 }
 

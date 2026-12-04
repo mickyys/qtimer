@@ -22,6 +22,12 @@ type ComparisonResult struct {
 	PreviousParticipants []*domain.EventData `json:"previousParticipants"`
 }
 
+type UpsertResult struct {
+	Inserted  int
+	Updated   int
+	Unchanged int
+}
+
 type EventRepository interface {
 	Save(event *domain.Event) error
 	FindByName(name string) (*domain.Event, error)
@@ -36,7 +42,9 @@ type EventRepository interface {
 	UpdateFileStats(id primitive.ObjectID, hash string, uniqueModalities []string, uniqueCategories []string, recordsCount int) error
 	DeleteEventData(eventID primitive.ObjectID) error
 	SaveAllData(data []domain.EventData) (int, error)
+	UpsertEventData(eventID primitive.ObjectID, rows []domain.EventData) (*UpsertResult, error)
+	RefreshEventStats(eventID primitive.ObjectID) error
 	Find(name *string, date *time.Time, page int, limit int) (*FindEventsResult, error)
-	FindData(eventID primitive.ObjectID, name, chip, dorsal, category, distance, sex, position *string, page int, limit int) (*FindParticipantsResult, error)
+	FindData(eventID primitive.ObjectID, name, chip, dorsal, category, distance, sex, position *string, sortBy string, page int, limit int) (*FindParticipantsResult, error)
 	GetParticipantComparison(eventID primitive.ObjectID, bib string, distance string, category string) (*ComparisonResult, error)
 }

@@ -127,6 +127,7 @@ Edit the `config/config.json` file to match your environment.
 - `http_timeout_seconds`: The timeout (in seconds) for each HTTP request to the API.
 - `max_retries`: The maximum number of times the agent will retry a failed processing step.
 - `retry_delay_seconds`: The delay (in seconds) between each retry attempt.
+- `incremental_upload` (optional, default `false`): When `true`, the agent does not upload the whole file. It parses the `.racecheck` and sends only rows that are new or changed since the last upload, to `<upload_endpoint>-incremental` (e.g. `/api/events/upload-incremental`). A row is identified by `CHIP` + `DORSAL` within the event: if it already exists in the backend it is updated (keeping its `createdAt`, bumping `updatedAt`), otherwise it is inserted. Rows without `CHIP` or `DORSAL` are skipped. Rows are marked as sent in `state.json` only after the server answers 200. The backend lists them in arrival order with `GET /api/events/:id/participants?sort=created`.
 
 ### Monitoring the Agent
 

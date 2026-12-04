@@ -41,6 +41,10 @@ type State struct {
 	Files map[string]FileState `json:"files"`
 	// LastSync records when the last scan/processing cycle finished.
 	LastSync time.Time `json:"last_sync,omitempty"`
+	// SentRows guarda, por nombre de archivo, el hash de cada fila ya subida en
+	// modo incremental (clave CHIP|DORSAL). Es independiente de Files porque el
+	// archivo se mueve a completados y se vuelve a exportar con el mismo nombre.
+	SentRows map[string]map[string]string `json:"sent_rows,omitempty"`
 	mu       sync.Mutex
 }
 
@@ -167,6 +171,34 @@ func (s *State) GetLastSync() time.Time {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.LastSync
+}
+
+// GetSentRows devuelve una copia de las filas ya subidas de un archivo (clave → hash).
+func (s *State) GetSentRows(fileName string) map[string]string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	copied := make(map[string]string, len(s.SentRows[fileName]))
+	for k, v := range s.SentRows[fileName] {
+		copied[k] = v
+	}
+	return copied
+}
+
+// MarkRowsSent registra filas confirmadas por el servidor (clave → hash).
+func (s *State) MarkRowsSent(fileName string, rows map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.SentRows == nil {
+		s.SentRows = make(map[string]map[string]string)
+	}
+	if s.SentRows[fileName] == nil {
+		s.SentRows[fileName] = make(map[string]string, len(rows))
+	}
+	for k, v := range rows {
+		s.SentRows[fileName][k] = v
+	}
 }
 
 // RequeueProcessingFiles changes the status of any 'Processing' files back to 'Pending'.

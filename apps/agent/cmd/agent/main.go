@@ -6,6 +6,7 @@ import (
 	"agent/internal/ipc"
 	"agent/internal/logger"
 	"agent/internal/processor"
+	"agent/internal/racecheck"
 	"agent/internal/sender"
 	"agent/internal/state"
 	"agent/internal/utils"
@@ -356,6 +357,10 @@ func (p *program) processFileWrapper(filePath string) {
 
 // processFile contains the core logic for processing a single file.
 func (p *program) processFile(filePath string) error {
+	if p.cfg.IncrementalUpload {
+		return p.processFileIncremental(filePath)
+	}
+
 	logger.Info.Printf("Starting upload for file: %s", filePath)
 
 	// Get the file's hash from the state
@@ -376,5 +381,102 @@ func (p *program) processFile(filePath string) error {
 	}
 
 	logger.Info.Printf("Successfully uploaded file: %s", filePath)
+	return nil
+}
+
+// incrementalBatchSize limita las filas por petición para no enviar cuerpos enormes.
+const incrementalBatchSize = 500
+
+// processFileIncremental sube solo las filas nuevas o modificadas del archivo
+// (identidad CHIP+DORSAL). Las filas se marcan como enviadas únicamente cuando
+// el servidor responde 200, de modo que un reintento solo reenvía lo pendiente.
+func (p *program) processFileIncremental(filePath string) error {
+	fileName := filepath.Base(filePath)
+	logger.Info.Printf("Starting incremental upload for file: %s", filePath)
+
+	raw, err := os.ReadFile(filePath)
+	if err != nil {
+		return fmt.Errorf("read file: %w", err)
+	}
+	parsed, err := racecheck.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("parse file: %w", err)
+	}
+
+	sent := p.appState.GetSentRows(fileName)
+
+	// Una clave repetida dentro del archivo conserva la última fila.
+	type pendingRow struct {
+		key  string
+		hash string
+		row  racecheck.Row
+	}
+	index := make(map[string]int)
+	var pending []pendingRow
+	skipped := 0
+	for _, row := range parsed.Rows {
+		key, ok := row.Key()
+		if !ok {
+			skipped++
+			continue
+		}
+		item := pendingRow{key: key, hash: row.Hash(), row: row}
+		if i, seen := index[key]; seen {
+			pending[i] = item
+			continue
+		}
+		index[key] = len(pending)
+		pending = append(pending, item)
+	}
+	if skipped > 0 {
+		logger.Error.Printf("%s: %d rows skipped because CHIP or DORSAL is missing", fileName, skipped)
+	}
+
+	toSend := pending[:0:0]
+	for _, item := range pending {
+		if sent[item.key] != item.hash {
+			toSend = append(toSend, item)
+		}
+	}
+	if len(toSend) == 0 {
+		logger.Info.Printf("%s: no new or modified rows to upload", fileName)
+		return nil
+	}
+
+	timeout := time.Duration(p.cfg.HTTPTimeoutSeconds) * time.Second
+	endpoint := p.cfg.IncrementalEndpoint()
+	for start := 0; start < len(toSend); start += incrementalBatchSize {
+		end := start + incrementalBatchSize
+		if end > len(toSend) {
+			end = len(toSend)
+		}
+		batch := toSend[start:end]
+
+		payload := sender.IncrementalPayload{
+			FileName:  fileName,
+			EventName: parsed.EventName,
+			Rows:      make([]map[string]string, len(batch)),
+		}
+		confirmed := make(map[string]string, len(batch))
+		for i, item := range batch {
+			payload.Rows[i] = item.row
+			confirmed[item.key] = item.hash
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		result, err := sender.SendIncremental(ctx, endpoint, payload, timeout, p.installationID)
+		cancel()
+		if err != nil {
+			return fmt.Errorf("incremental upload failed: %w", err)
+		}
+
+		p.appState.MarkRowsSent(fileName, confirmed)
+		if err := p.appState.SaveState(p.statePath); err != nil {
+			logger.Error.Printf("Failed to save state after batch: %v", err)
+		}
+		logger.Info.Printf("%s: batch uploaded (%d new, %d updated, %d unchanged)", fileName, result.Inserted, result.Updated, result.Unchanged)
+	}
+
+	logger.Info.Printf("Successfully uploaded %d rows from %s", len(toSend), fileName)
 	return nil
 }
