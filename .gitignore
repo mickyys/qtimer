@@ -30,3 +30,9 @@ air.log
 # agent binaries
 /apps/agent/agent
 /apps/agent/agent.exe
+
+# screen (Wails) build output
+/apps/screen/build/bin/
+/apps/screen/frontend/node_modules/
+/apps/screen/frontend/dist/
+/apps/screen/dist/
