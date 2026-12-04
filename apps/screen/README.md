@@ -83,6 +83,17 @@ wails build -platform windows/amd64 -ldflags "-X main.version=1.0.0"
 
 Salida: `build/bin/quintatimer-screen.exe`. Requiere **WebView2** en el equipo destino (viene con Windows 11 y Edge actualizado). Se recomienda firmar el ejecutable para evitar alertas de SmartScreen.
 
+### Publicar una versión para descargar
+
+El tag y el Release se crean **solo a demanda**, ejecutando el script. No hay publicación automática por push:
+
+```
+scripts/release-windows.sh          # usa la versión de main.go
+scripts/release-windows.sh 1.2.0    # versión explícita
+```
+
+El script corre los tests, compila para Windows, empaqueta `quintatimer-screen-windows-amd64-<versión>.zip` (solo el `.exe`) y crea el Release `screen-v<versión>` con `gh`. Requiere `gh` autenticado con permiso sobre el repo.
+
 ```
 main.go, app.go        arranque Wails y métodos expuestos (sin lógica de negocio)
 internal/model         Runner, EventInfo, State...
