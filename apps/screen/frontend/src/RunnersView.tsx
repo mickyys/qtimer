@@ -1,25 +1,21 @@
-import { useEffect, useState } from "react";
+import { CSSProperties, useEffect, useState } from "react";
 import { api } from "./api";
 import type { Runner } from "./types";
-import { displayTime, positionLabel } from "./format";
+import { displayTime, formatPace, positionLabel } from "./format";
 
-function initials(name: string): string {
-  return name.split(" ").filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase();
-}
+type Column = { label: string; width: string; cell: (runner: Runner) => React.ReactNode; className?: string };
 
-function RunnerRow({ runner, latest }: { runner: Runner; latest: boolean }) {
-  return (
-    <div className={`runner-row ${latest ? "recent" : ""}`}>
-      <span className="runner-position">{positionLabel(runner.position, runner.tie)}</span>
-      <span className="runner-name"><i>{initials(runner.name)}</i><strong>{runner.name}</strong></span>
-      <span className="runner-bib">#{runner.bib}</span>
-      <span>{runner.modalityShort} · {runner.categoryLabel}</span>
-      <strong className="runner-time">{displayTime(runner.time)}</strong>
-    </div>
-  );
-}
+export const runnerColumns: Record<string, Column> = {
+  position: { label: "Pos.", width: "7fr", className: "runner-position", cell: (r) => positionLabel(r.position, r.tie) },
+  name: { label: "Corredor", width: "34fr", className: "runner-name", cell: (r) => <strong>{r.name}</strong> },
+  bib: { label: "Dorsal", width: "13fr", className: "runner-bib", cell: (r) => `#${r.bib}` },
+  modality: { label: "Modalidad", width: "14fr", cell: (r) => r.modalityShort },
+  category: { label: "Categoría", width: "20fr", cell: (r) => r.categoryLabel },
+  pace: { label: "Ritmo", width: "12fr", cell: (r) => (r.pace ? formatPace(r.pace) : "—") },
+  time: { label: "Tiempo", width: "18fr", className: "runner-time", cell: (r) => displayTime(r.time) },
+};
 
-export default function RunnersView({ version }: { version: number }) {
+export default function RunnersView({ version, columns }: { version: number; columns: string[] }) {
   const [runners, setRunners] = useState<Runner[]>([]);
   useEffect(() => {
     let active = true;
@@ -29,8 +25,11 @@ export default function RunnersView({ version }: { version: number }) {
     };
   }, [version]);
 
+  const cols = columns.filter((id) => runnerColumns[id]);
+  const style = { "--cols": cols.map((id) => runnerColumns[id].width).join(" ") } as CSSProperties;
+
   return (
-    <div className="view-panel runners-view">
+    <div className="view-panel runners-view" style={style}>
       <div className="view-heading">
         <div>
           <span>Últimos en llegar primero · {runners.length} corredores</span>
@@ -38,12 +37,18 @@ export default function RunnersView({ version }: { version: number }) {
         </div>
       </div>
       <div className="results-table">
-        <div className="table-head"><span>Pos.</span><span>Corredor</span><span>Dorsal</span><span>Categoría</span><span>Tiempo</span></div>
+        <div className="table-head">
+          {cols.map((id) => <span key={id} className={id === "time" ? "head-time" : ""}>{runnerColumns[id].label}</span>)}
+        </div>
         <div className="results-scroll">
           {runners.length === 0 ? (
             <div className="table-empty">Aún no hay llegadas registradas</div>
           ) : (
-            [...runners].reverse().map((item, i) => <RunnerRow key={item.id} runner={item} latest={i === 0} />)
+            [...runners].reverse().map((runner, i) => (
+              <div key={runner.id} className={`runner-row ${i === 0 ? "recent" : ""}`}>
+                {cols.map((id) => <span key={id} className={runnerColumns[id].className}>{runnerColumns[id].cell(runner)}</span>)}
+              </div>
+            ))
           )}
         </div>
       </div>

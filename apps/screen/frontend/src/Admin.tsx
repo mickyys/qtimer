@@ -13,6 +13,16 @@ const sources: { id: string; icon: IconName; title: string; detail: string }[] =
   { id: "mock", icon: "network", title: "Simulación", detail: "Carrera de ensayo sin fuente real" },
 ];
 
+const columnOptions: { id: string; label: string; example: string }[] = [
+  { id: "position", label: "Posición", example: "#12" },
+  { id: "name", label: "Corredor", example: "Nombre y apellido" },
+  { id: "bib", label: "Dorsal", example: "#123" },
+  { id: "modality", label: "Modalidad", example: "21K" },
+  { id: "category", label: "Categoría", example: "Élite Varones" },
+  { id: "pace", label: "Ritmo", example: "4:35 min/km" },
+  { id: "time", label: "Tiempo", example: "01:35:12" },
+];
+
 const backgrounds = [
   { id: "auto", title: "Automático", detail: "La imagen del evento; si no hay, la de respaldo" },
   { id: "custom", title: "Imagen propia", detail: "Se mantiene aunque cambie el evento" },
@@ -35,6 +45,14 @@ export default function Admin({ initial, version, onClose, onSaved }: { initial:
 
   const set = <K extends keyof Settings>(key: K, value: Settings[K]) => setForm((current) => ({ ...current, [key]: value }));
   const num = (key: "intervalSec" | "idleReturnSec" | "rotationSec" | "arrivalSec" | "mockStepSec") => (event: { target: { value: string } }) => set(key, Number(event.target.value));
+
+  const toggleColumn = (id: string) =>
+    setForm((current) => {
+      const cols = current.runnerColumns ?? [];
+      if (cols.includes(id)) return cols.length > 1 ? { ...current, runnerColumns: cols.filter((c) => c !== id) } : current;
+      const order = columnOptions.map((c) => c.id);
+      return { ...current, runnerColumns: [...cols, id].sort((a, b) => order.indexOf(a) - order.indexOf(b)) };
+    });
 
   const selectSource = (id: string) =>
     setForm((current) => ({ ...current, source: id, intervalSec: id === "netfile" && current.intervalSec > 3 ? 2 : current.intervalSec }));
@@ -252,6 +270,23 @@ export default function Admin({ initial, version, onClose, onSaved }: { initial:
                 <label>Segundos por llegada<input type="number" min={3} max={60} value={form.arrivalSec} onChange={num("arrivalSec")} /></label>
                 <label>Nuevo PIN (opcional)<input type="password" inputMode="numeric" maxLength={8} autoComplete="off" value={newPin} onChange={(event) => setNewPin(event.target.value.replace(/\D/g, ""))} /></label>
                 <label className="check"><input type="checkbox" checked={form.kiosk} onChange={(event) => set("kiosk", event.target.checked)} />Iniciar en pantalla completa</label>
+              </div>
+
+              <div className="bg-section">
+                <span className="bg-title">Columnas de la vista Corredores <small>· se muestran en este orden · mínimo 1</small></span>
+                <div className="column-options">
+                  {columnOptions.map((col) => {
+                    const active = (form.runnerColumns ?? []).includes(col.id);
+                    const last = active && (form.runnerColumns ?? []).length === 1;
+                    return (
+                      <button key={col.id} type="button" aria-pressed={active} disabled={last} className={active ? "selected" : ""} onClick={() => toggleColumn(col.id)}>
+                        <strong>{col.label}</strong>
+                        <small>{col.example}</small>
+                        {active && <b><Icon name="check" size={14} /></b>}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="bg-section">

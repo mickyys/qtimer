@@ -15,6 +15,7 @@ export namespace config {
 	    kiosk: boolean;
 	    backgroundMode: string;
 	    backgroundVersion: string;
+	    runnerColumns: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new Public(source);
@@ -36,6 +37,7 @@ export namespace config {
 	        this.kiosk = source["kiosk"];
 	        this.backgroundMode = source["backgroundMode"];
 	        this.backgroundVersion = source["backgroundVersion"];
+	        this.runnerColumns = source["runnerColumns"];
 	    }
 	}
 

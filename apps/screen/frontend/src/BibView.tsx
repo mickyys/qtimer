@@ -1,14 +1,15 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useRef, useState } from "react";
 import { api, errorMessage } from "./api";
 import Icon from "./Icon";
 import type { Runner } from "./types";
 
 const keys = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
 
-export default function BibView({ onFound }: { onFound: (runner: Runner) => void }) {
-  const [bib, setBib] = useState("");
+export default function BibView({ onFound, seed = "" }: { onFound: (runner: Runner) => void; seed?: string }) {
+  const [bib, setBib] = useState(seed);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   const touch = typeof window !== "undefined" && window.matchMedia("(pointer: coarse)").matches;
 
   const update = (value: string) => {
@@ -32,6 +33,30 @@ export default function BibView({ onFound }: { onFound: (runner: Runner) => void
     }
   };
 
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (document.querySelector("[role=dialog]")) return;
+      const focused = document.activeElement === inputRef.current;
+      if (/^\d$/.test(event.key) && !focused) {
+        event.preventDefault();
+        setBib((current) => (current + event.key).slice(0, 4));
+        setMessage("");
+        inputRef.current?.focus();
+      } else if (event.key === "Backspace" && !focused) {
+        setBib((current) => current.slice(0, -1));
+      } else if (event.key === "Enter" && !focused) {
+        void submitRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
   return (
     <div className="view-panel bib-view">
       <div className="bib-card">
@@ -42,7 +67,7 @@ export default function BibView({ onFound }: { onFound: (runner: Runner) => void
           <label htmlFor="bib">Número de dorsal</label>
           <div className="bib-input">
             <span>#</span>
-            <input id="bib" inputMode="numeric" autoFocus autoComplete="off" maxLength={4} placeholder="0000" value={bib} onChange={(event) => update(event.target.value)} />
+            <input id="bib" ref={inputRef} inputMode="numeric" autoFocus autoComplete="off" maxLength={4} placeholder="0000" value={bib} onChange={(event) => update(event.target.value)} />
             <button type="submit" aria-label="Buscar corredor" disabled={!bib || busy}><Icon name="arrow" size={24} /></button>
           </div>
         </form>

@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"quintatimer-screen/internal/fsutil"
@@ -34,42 +35,49 @@ const (
 	FileName       = "config.json"
 )
 
+// RunnerColumnIDs son las columnas disponibles en la vista Corredores.
+var RunnerColumnIDs = []string{"position", "name", "bib", "modality", "category", "time", "pace"}
+
+var defaultRunnerColumns = []string{"name", "bib", "category", "time"}
+
 var slugRe = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,120}$`)
 
 // Config es la configuración persistida junto al ejecutable.
 type Config struct {
-	Source         string `json:"source"`
-	APIBase        string `json:"apiBase"`
-	EventSlug      string `json:"eventSlug"`
-	NetFilePath    string `json:"netFilePath"`
-	NetFileBackup  string `json:"netFileBackup"`
-	NetFileEvent   string `json:"netFileEvent"`
-	IntervalSec    int    `json:"intervalSec"`
-	IdleReturnSec  int    `json:"idleReturnSec"`
-	RotationSec    int    `json:"rotationSec"`
-	ArrivalSec     int    `json:"arrivalSec"`
-	MockStepSec    int    `json:"mockStepSec"`
-	Kiosk          bool   `json:"kiosk"`
-	BackgroundMode string `json:"backgroundMode"`
-	PinHash        string `json:"pinHash"`
+	Source         string   `json:"source"`
+	APIBase        string   `json:"apiBase"`
+	EventSlug      string   `json:"eventSlug"`
+	NetFilePath    string   `json:"netFilePath"`
+	NetFileBackup  string   `json:"netFileBackup"`
+	NetFileEvent   string   `json:"netFileEvent"`
+	IntervalSec    int      `json:"intervalSec"`
+	IdleReturnSec  int      `json:"idleReturnSec"`
+	RotationSec    int      `json:"rotationSec"`
+	ArrivalSec     int      `json:"arrivalSec"`
+	MockStepSec    int      `json:"mockStepSec"`
+	Kiosk          bool     `json:"kiosk"`
+	BackgroundMode string   `json:"backgroundMode"`
+	RunnerColumns  []string `json:"runnerColumns"`
+	PinHash        string   `json:"pinHash"`
 }
 
 // Public es la configuración que se expone a la interfaz (sin el hash del PIN).
 type Public struct {
-	Source            string `json:"source"`
-	APIBase           string `json:"apiBase"`
-	EventSlug         string `json:"eventSlug"`
-	NetFilePath       string `json:"netFilePath"`
-	NetFileBackup     string `json:"netFileBackup"`
-	NetFileEvent      string `json:"netFileEvent"`
-	IntervalSec       int    `json:"intervalSec"`
-	IdleReturnSec     int    `json:"idleReturnSec"`
-	RotationSec       int    `json:"rotationSec"`
-	ArrivalSec        int    `json:"arrivalSec"`
-	MockStepSec       int    `json:"mockStepSec"`
-	Kiosk             bool   `json:"kiosk"`
-	BackgroundMode    string `json:"backgroundMode"`
-	BackgroundVersion string `json:"backgroundVersion"`
+	Source            string   `json:"source"`
+	APIBase           string   `json:"apiBase"`
+	EventSlug         string   `json:"eventSlug"`
+	NetFilePath       string   `json:"netFilePath"`
+	NetFileBackup     string   `json:"netFileBackup"`
+	NetFileEvent      string   `json:"netFileEvent"`
+	IntervalSec       int      `json:"intervalSec"`
+	IdleReturnSec     int      `json:"idleReturnSec"`
+	RotationSec       int      `json:"rotationSec"`
+	ArrivalSec        int      `json:"arrivalSec"`
+	MockStepSec       int      `json:"mockStepSec"`
+	Kiosk             bool     `json:"kiosk"`
+	BackgroundMode    string   `json:"backgroundMode"`
+	BackgroundVersion string   `json:"backgroundVersion"`
+	RunnerColumns     []string `json:"runnerColumns"`
 }
 
 func Default() Config {
@@ -80,7 +88,8 @@ func Default() Config {
 		IntervalSec:    5,
 		IdleReturnSec:  15,
 		RotationSec:    12,
-		ArrivalSec:     10,
+		ArrivalSec:     15,
+		RunnerColumns:  append([]string(nil), defaultRunnerColumns...),
 		MockStepSec:    4,
 		BackgroundMode: BackgroundAuto,
 		PinHash:        HashPIN(DefaultPIN),
@@ -95,6 +104,7 @@ func (c Config) Public() Public {
 		RotationSec: c.RotationSec, ArrivalSec: c.ArrivalSec,
 		MockStepSec: c.MockStepSec, Kiosk: c.Kiosk,
 		BackgroundMode: c.BackgroundMode,
+		RunnerColumns:  append([]string(nil), c.RunnerColumns...),
 	}
 }
 
@@ -105,6 +115,7 @@ func (c Config) ApplyPublic(p Public) Config {
 	c.IntervalSec, c.IdleReturnSec, c.RotationSec = p.IntervalSec, p.IdleReturnSec, p.RotationSec
 	c.ArrivalSec, c.MockStepSec, c.Kiosk = p.ArrivalSec, p.MockStepSec, p.Kiosk
 	c.BackgroundMode = p.BackgroundMode
+	c.RunnerColumns = append([]string(nil), p.RunnerColumns...)
 	return c
 }
 
@@ -153,6 +164,16 @@ func (c Config) Validate() error {
 	case BackgroundAuto, BackgroundCustom, BackgroundNone:
 	default:
 		errs = append(errs, errors.New("el modo de fondo de pantalla no es válido"))
+	}
+	if len(c.RunnerColumns) == 0 {
+		errs = append(errs, errors.New("selecciona al menos una columna para la vista Corredores"))
+	}
+	seen := map[string]bool{}
+	for _, col := range c.RunnerColumns {
+		if !slices.Contains(RunnerColumnIDs, col) || seen[col] {
+			errs = append(errs, fmt.Errorf("columna de Corredores no válida: %q", col))
+		}
+		seen[col] = true
 	}
 	return errors.Join(errs...)
 }

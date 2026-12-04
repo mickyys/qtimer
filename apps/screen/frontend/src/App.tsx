@@ -9,8 +9,8 @@ import RunnersView from "./RunnersView";
 import { eventInitials, eventMark, formatClock, formatEventDate } from "./format";
 import type { Runner, Settings, State, View } from "./types";
 
-const DEFAULT_ARRIVAL_SEC = 10;
-const DEFAULT_IDLE_SEC = 15;
+const DEFAULT_ARRIVAL_SEC = 15;
+const BIB_IDLE_SEC = 20;
 const CURSOR_HIDE_SEC = 4;
 
 export default function App() {
@@ -21,17 +21,17 @@ export default function App() {
   const [view, setView] = useState<View>("finish");
   const [pinned, setPinned] = useState<Runner | null>(null);
   const [featured, setFeatured] = useState<Runner | null>(null);
-  const [queue, setQueue] = useState<Runner[]>([]);
-  const [holding, setHolding] = useState(false);
+  const [bibSeed, setBibSeed] = useState("");
   const [adminOpen, setAdminOpen] = useState(false);
   const [cursorHidden, setCursorHidden] = useState(false);
   const lastActivity = useRef(Date.now());
-  const arrivalTimer = useRef<number | undefined>(undefined);
+  const viewRef = useRef<View>("finish");
+  const hasShownRef = useRef(false);
   const adminOpenRef = useRef(false);
   adminOpenRef.current = adminOpen;
+  viewRef.current = view;
 
   const arrivalSec = settings?.arrivalSec ?? DEFAULT_ARRIVAL_SEC;
-  const idleSec = settings?.idleReturnSec ?? DEFAULT_IDLE_SEC;
 
   const reload = useCallback(async () => {
     const [nextState, nextSettings] = await Promise.all([api.getState(), api.getConfig()]);
@@ -42,7 +42,14 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const offState = api.onState((next) => active && setState(next));
-    const offArrival = api.onArrival((runner) => active && setQueue((current) => [...current, runner]));
+    const offArrival = api.onArrival((runner) => {
+      if (!active || adminOpenRef.current) return;
+      if (viewRef.current === "runners" || (viewRef.current === "finish" && !hasShownRef.current)) {
+        setFeatured(runner);
+        setPinned(null);
+        setView("finish");
+      }
+    });
     Promise.all([reload(), api.getVersion().then(setVersion)]).catch((err) => active && setLoadError(errorMessage(err)));
     return () => {
       active = false;
@@ -52,20 +59,8 @@ export default function App() {
   }, [reload]);
 
   useEffect(() => {
-    if (holding || queue.length === 0) return;
-    const [next, ...rest] = queue;
-    setFeatured(next);
-    setQueue(rest);
-    setHolding(true);
-    arrivalTimer.current = window.setTimeout(() => setHolding(false), arrivalSec * 1000);
-  }, [holding, queue, arrivalSec]);
-
-  useEffect(() => () => window.clearTimeout(arrivalTimer.current), []);
-
-  useEffect(() => {
     if (state && !state.status.loaded) {
       setFeatured(null);
-      setQueue([]);
     }
   }, [state]);
 
@@ -82,6 +77,14 @@ export default function App() {
       } else if (event.key === "Escape") {
         if (adminOpenRef.current) setAdminOpen(false);
         else void api.exitFullscreen();
+      } else if (/^\d$/.test(event.key) && !event.ctrlKey && !event.metaKey && !event.altKey && !adminOpenRef.current) {
+        const target = event.target as HTMLElement | null;
+        if (viewRef.current !== "bib" && !(target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) {
+          event.preventDefault();
+          setBibSeed(event.key);
+          setPinned(null);
+          setView("bib");
+        }
       } else if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "c") {
         event.preventDefault();
         setAdminOpen(true);
@@ -101,13 +104,24 @@ export default function App() {
     const timer = window.setInterval(() => {
       const idle = (Date.now() - lastActivity.current) / 1000;
       if (idle > CURSOR_HIDE_SEC) setCursorHidden(true);
-      if (idle > idleSec && !adminOpenRef.current) {
-        setView((current) => (current === "bib" ? "finish" : current));
-        setPinned(null);
+      if (idle > BIB_IDLE_SEC && !adminOpenRef.current) {
+        setView((current) => (current === "bib" ? "runners" : current));
       }
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [idleSec]);
+  }, []);
+
+  const shownId = pinned ? pinned.id : state?.status.loaded ? featured?.id ?? state.recent[0]?.id ?? null : null;
+  hasShownRef.current = shownId !== null;
+  useEffect(() => {
+    if (view !== "finish" || adminOpen || !shownId) return;
+    const timer = window.setTimeout(() => {
+      setPinned(null);
+      setFeatured(null);
+      setView("runners");
+    }, arrivalSec * 1000);
+    return () => window.clearTimeout(timer);
+  }, [view, adminOpen, shownId, arrivalSec]);
 
   const showFound = (runner: Runner) => {
     setPinned(runner);
@@ -151,8 +165,8 @@ export default function App() {
         </header>
 
         {view === "finish" && <FinishView runner={shown} status={state.status} />}
-        {view === "runners" && <RunnersView version={state.version} />}
-        {view === "bib" && <BibView onFound={showFound} />}
+        {view === "runners" && <RunnersView version={state.version} columns={settings.runnerColumns ?? []} />}
+        {view === "bib" && <BibView onFound={showFound} seed={bibSeed} />}
 
         {view !== "runners" && (
           <footer className="screen-footer">
