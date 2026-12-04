@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.3.1
+
+- Una llegada nueva ya no cambia automáticamente a la pantalla Llegada ni interrumpe la vista actual: la pantalla se queda en Corredores y la tabla se actualiza sola.
+- La app abre en Corredores; la vista Llegada solo se muestra al buscar un dorsal o al pulsar su botón.
+- La vista Llegada sigue disponible para ver el resultado al buscar un dorsal (vuelve sola a Corredores tras `arrivalSec`) y desde el botón Llegada.
+
 ## 1.3.0
 
 - **Orden de llegada**: los corredores se mantienen en el orden en que aparecen en el archivo (el nuevo al final) aunque el origen los ordene por tiempo. Las llegadas de un mismo lote se anuncian en orden de aparición.

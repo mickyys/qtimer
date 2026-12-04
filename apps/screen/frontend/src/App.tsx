@@ -18,15 +18,13 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState("");
   const [loadError, setLoadError] = useState("");
-  const [view, setView] = useState<View>("finish");
+  const [view, setView] = useState<View>("runners");
   const [pinned, setPinned] = useState<Runner | null>(null);
-  const [featured, setFeatured] = useState<Runner | null>(null);
   const [bibSeed, setBibSeed] = useState("");
   const [adminOpen, setAdminOpen] = useState(false);
   const [cursorHidden, setCursorHidden] = useState(false);
   const lastActivity = useRef(Date.now());
-  const viewRef = useRef<View>("finish");
-  const hasShownRef = useRef(false);
+  const viewRef = useRef<View>("runners");
   const adminOpenRef = useRef(false);
   adminOpenRef.current = adminOpen;
   viewRef.current = view;
@@ -42,25 +40,16 @@ export default function App() {
   useEffect(() => {
     let active = true;
     const offState = api.onState((next) => active && setState(next));
-    const offArrival = api.onArrival((runner) => {
-      if (!active || adminOpenRef.current) return;
-      if (viewRef.current === "runners" || (viewRef.current === "finish" && !hasShownRef.current)) {
-        setFeatured(runner);
-        setPinned(null);
-        setView("finish");
-      }
-    });
     Promise.all([reload(), api.getVersion().then(setVersion)]).catch((err) => active && setLoadError(errorMessage(err)));
     return () => {
       active = false;
       offState();
-      offArrival();
     };
   }, [reload]);
 
   useEffect(() => {
     if (state && !state.status.loaded) {
-      setFeatured(null);
+      setPinned(null);
     }
   }, [state]);
 
@@ -111,17 +100,14 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, []);
 
-  const shownId = pinned ? pinned.id : state?.status.loaded ? featured?.id ?? state.recent[0]?.id ?? null : null;
-  hasShownRef.current = shownId !== null;
   useEffect(() => {
-    if (view !== "finish" || adminOpen || !shownId) return;
+    if (view !== "finish" || adminOpen || !pinned) return;
     const timer = window.setTimeout(() => {
       setPinned(null);
-      setFeatured(null);
       setView("runners");
     }, arrivalSec * 1000);
     return () => window.clearTimeout(timer);
-  }, [view, adminOpen, shownId, arrivalSec]);
+  }, [view, adminOpen, pinned, arrivalSec]);
 
   const showFound = (runner: Runner) => {
     setPinned(runner);
@@ -138,7 +124,7 @@ export default function App() {
   const mark = eventMark(state.event.name);
   const date = formatEventDate(state.event.date);
   const offline = !state.status.online && state.status.error !== "";
-  const shown = pinned ?? (state.status.loaded ? featured ?? state.recent[0] ?? null : null);
+  const shown = pinned ?? (state.status.loaded ? state.recent[0] ?? null : null);
   const eventImage = state.event.imageVersion ? `url("/event-image?v=${state.event.imageVersion}")` : "none";
   const customImage = settings.backgroundVersion ? `url("/custom-background?v=${settings.backgroundVersion}")` : "none";
   const defaultImage = 'url("/default-event.png")';

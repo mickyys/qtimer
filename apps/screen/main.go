@@ -21,7 +21,7 @@ import (
 var assets embed.FS
 
 // version se sobreescribe con: -ldflags "-X main.version=1.2.3"
-var version = "1.0.0"
+var version = "1.3.1"
 
 // baseDir es la carpeta donde viven config.json, cache, imagen y logs:
 // junto al ejecutable (portable), o QTIMER_HOME si se define.
